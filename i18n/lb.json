@@ -5,10 +5,21 @@
 			"Volvox"
 		]
 	},
-	"hitcounters-desc": "Liwwert Statistiken iwwer d'Weise pro Säit",
+	"hitcounters-desc": "Liwwert Statistiken iwwer d'Opriff pro Säit",
+	"hitcounters-pop-page-line": "$1 {{PLURAL:$1|Opruff|Opriff}}",
+	"hitcounters-pop-page-line-len": "$1 {{PLURAL:$1|Opruff|Opriff}} &ndash; {{PLURAL:$2|1 Zeechen|$2 Zeechen}}",
+	"hitcounters-pop-page-line-len-id": "ID: $3 &ndash; $1 {{PLURAL:$1|Opruff|Opriff}} &ndash; {{PLURAL:$2|1 Zeechen|$2 Zeechen}}",
+	"hitcounters-pop-page-line-id": "ID $3 &ndash; $1 {{PLURAL:$1|Opruff|Opriff}}",
 	"popularpages": "Beléift Säiten",
-	"hitcounters-statistics-header-views": "Statistike weisen",
+	"hitcounters-pageinfo-views": "Zuel vun den Opriff",
+	"hitcounters-statistics-header-views": "Opruffstatistiken",
+	"hitcounters-statistics-views-total": "Gesamtopriff",
+	"hitcounters-statistics-views-total-desc": "Opriff vun net existente Säiten a Spezialsäite ginn net matgezielt",
 	"hitcounters-statistics-views-peredit": "Opriff pro Ännerung",
 	"hitcounters-statistics-mostpopular": "Meescht gekuckt Säiten",
-	"abusefilter-edit-builder-vars-page-views": "Zuel wéi dacks d'Säit gewise gouf"
+	"abusefilter-edit-builder-vars-page-views": "Säitenopriff ($1)",
+	"abusefilter-edit-builder-vars-movedfrom-views": "Quellsäitenopriff ($1)",
+	"abusefilter-edit-builder-vars-movedto-views": "Zilsäitenopriff ($1)",
+	"action-hitcounter-exempt": "Är eege Säitenopriff aus de Statistiken auszeschléissen",
+	"right-hitcounter-exempt": "Är eege Säitenopriff aus de Statistiken ausschléissen"
 }
