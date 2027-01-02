@@ -1,35 +1,45 @@
 <?php
+
 namespace HitCounters;
 
+use MediaWiki\Config\Config;
 use MediaWiki\Context\IContextSource;
 use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\Extension\AbuseFilter\Variables\VariableHolder;
-use MediaWiki\Installer\DatabaseUpdater;
-use MediaWiki\MediaWikiServices;
+use MediaWiki\Language\Language;
+use MediaWiki\Linker\LinkRenderer;
 use MediaWiki\Parser\Parser;
 use MediaWiki\Parser\PPFrame;
 use MediaWiki\SiteStats\SiteStats;
 use MediaWiki\Title\Title;
+use MediaWiki\Title\TitleFactory;
 use MediaWiki\User\User;
+use Psr\Log\LoggerInterface;
 use Skin;
+use Wikimedia\Rdbms\IConnectionProvider;
 use WikiPage;
 
+// Hook names such as AbuseFilter-builder map to onAbuseFilter_builder.
+// phpcs:disable MediaWiki.NamingConventions.LowerCamelFunctionsName.FunctionName
+
 /**
- * PHPMD will warn us about these things here but since they're hooks,
- * we really don't have much choice.
- *
- * @SuppressWarnings(PHPMD.CamelCaseMethodName)
- * @SuppressWarnings(PHPMD.UnusedFormalParameter)
- * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
+ * Dependency-injected hook handlers for HitCounters.
  */
-class Hooks {
-	/**
-	 * @param DatabaseUpdater $updater
-	 */
-	public static function onLoadExtensionSchemaUpdates(
-		DatabaseUpdater $updater
+class HookHandler {
+	public const MAGIC_WORDS = [
+		'numberofviews' => [ 'HitCounters\HitCounters', 'numberOfViews' ],
+		'numberofpageviews' => [ 'HitCounters\HitCounters', 'numberOfPageViews' ]
+	];
+
+	public function __construct(
+		private Config $config,
+		private CounterStore $counterStore,
+		private IConnectionProvider $connectionProvider,
+		private LinkRenderer $linkRenderer,
+		private Language $contentLanguage,
+		private TitleFactory $titleFactory,
+		private LoggerInterface $logger,
 	) {
-		HCUpdater::getDBUpdates( $updater );
 	}
 
 	/**
@@ -37,21 +47,17 @@ class Hooks {
 	 * @param IContextSource $statsPage
 	 * @return bool
 	 */
-	public static function onSpecialStatsAddExtra(
-		array &$extraStats, IContextSource $statsPage
-	) {
-		$contLang = MediaWikiServices::getInstance()->getContentLanguage();
-
-		$totalViews = HitCounters::views() ?? 0;
+	public function onSpecialStatsAddExtra( array &$extraStats, IContextSource $statsPage ): bool {
+		$totalViews = $this->counterStore->views() ?? 0;
 		$extraStats = [
 			'hitcounters-statistics-header-views' => [
 				'hitcounters-statistics-views-total' => $totalViews,
-				'hitcounters-statistics-views-peredit' => $contLang->formatNum(
+				'hitcounters-statistics-views-peredit' => $this->contentLanguage->formatNum(
 					$totalViews
 					? sprintf( '%.2f', $totalViews / SiteStats::edits() )
 					: 0
 				) ],
-			'hitcounters-statistics-mostpopular' => self::getMostViewedPages( $statsPage )
+			'hitcounters-statistics-mostpopular' => $this->getMostViewedPages( $statsPage )
 		];
 		return true;
 	}
@@ -60,10 +66,9 @@ class Hooks {
 	 * @param IContextSource $statsPage
 	 * @return array
 	 */
-	protected static function getMostViewedPages( IContextSource $statsPage ) {
-		$dbr = MediaWikiServices::getInstance()->getDBLoadBalancer()
-			 ->getMaintenanceConnectionRef( DB_REPLICA );
-		$param = HitCounters::getQueryInfo();
+	public function getMostViewedPages( IContextSource $statsPage ): array {
+		$dbr = $this->connectionProvider->getReplicaDatabase();
+		$param = $this->counterStore->getQueryInfo();
 		$options = [];
 		$options['ORDER BY'] = [ 'page_counter DESC' ];
 		$options['LIMIT'] = 10;
@@ -74,15 +79,13 @@ class Hooks {
 
 		$ret = [];
 		if ( $res->numRows() > 0 ) {
-			$linkRenderer = MediaWikiServices::getInstance()->getLinkRenderer();
-
 			foreach ( $res as $row ) {
-				$title = Title::makeTitleSafe( $row->namespace, $row->title );
+				$title = $this->titleFactory->makeTitleSafe( $row->namespace, $row->title );
 
 				if ( $title instanceof Title ) {
 					$ret[ $title->getPrefixedText() ]['number'] = $row->value;
 					$ret[ $title->getPrefixedText() ]['name'] =
-						$linkRenderer->makeLink( $title );
+						$this->linkRenderer->makeLink( $title );
 				}
 			}
 			$res->free();
@@ -91,28 +94,18 @@ class Hooks {
 	}
 
 	/**
-	 * @return array[]
-	 */
-	protected static function getMagicWords() {
-		return [
-			'numberofviews'		=> [ 'HitCounters\HitCounters', 'numberOfViews' ],
-			'numberofpageviews' => [ 'HitCounters\HitCounters', 'numberOfPageViews' ]
-		];
-	}
-
-	/**
 	 * @param array &$variableIDs
 	 */
-	public static function onGetMagicVariableIDs( array &$variableIDs ): void {
-		$variableIDs = array_merge( $variableIDs, array_keys( self::getMagicWords() ) );
+	public function onGetMagicVariableIDs( array &$variableIDs ): void {
+		$variableIDs = array_merge( $variableIDs, array_keys( self::MAGIC_WORDS ) );
 	}
 
 	/**
 	 * @param Parser $parser
 	 * @return bool
 	 */
-	public static function onParserFirstCallInit( Parser $parser ) {
-		foreach ( self::getMagicWords() as $magicWord => $processingFunction ) {
+	public function onParserFirstCallInit( Parser $parser ): bool {
+		foreach ( self::MAGIC_WORDS as $magicWord => $processingFunction ) {
 			$parser->setFunctionHook( $magicWord, $processingFunction,
 				Parser::SFH_OBJECT_ARGS );
 		}
@@ -127,20 +120,21 @@ class Hooks {
 	 * @param PPFrame $frame
 	 * @return bool
 	 */
-	public static function onParserGetVariableValueSwitch(
+	public function onParserGetVariableValueSwitch(
 		Parser $parser, array &$cache, $magicWordId, &$ret, PPFrame $frame
 	): bool {
-		$conf = MediaWikiServices::getInstance()->getMainConfig();
-
-		foreach ( self::getMagicWords() as $magicWord => $processingFunction ) {
+		foreach ( self::MAGIC_WORDS as $magicWord => $processingFunction ) {
 			if ( $magicWord === $magicWordId ) {
-				if ( !$conf->get( "DisableCounters" ) ) {
+				if ( !$this->config->get( "DisableCounters" ) ) {
+					$value = $magicWord === 'numberofpageviews'
+						? $this->counterStore->getCount( $frame->getTitle() )
+						: $this->counterStore->views();
 					$ret = $cache[$magicWordId] = $parser->getTargetLanguage()->formatNum(
-						call_user_func( $processingFunction, $parser, $frame, null )
+						$value ?? ''
 					);
 					return true;
 				} else {
-					wfDebugLog( 'HitCounters', 'Counters are disabled!' );
+					$this->logger->debug( 'Counters are disabled!' );
 				}
 			}
 		}
@@ -151,17 +145,22 @@ class Hooks {
 	 * @param WikiPage $wikipage
 	 * @param User $user
 	 */
-	public static function onPageViewUpdates( WikiPage $wikipage, User $user ) {
-		$conf = MediaWikiServices::getInstance()->getMainConfig();
-
+	public function onPageViewUpdates( WikiPage $wikipage, User $user ): void {
 		// Don't update page view counters on views from bot users (bug 14044)
 		if (
-			!$conf->get( "DisableCounters" ) &&
+			!$this->config->get( "DisableCounters" ) &&
 			!$user->isAllowed( 'bot' ) &&
 			!$user->isAllowed( 'hitcounter-exempt' ) &&
 			$wikipage->exists()
 		) {
-			DeferredUpdates::addUpdate( new ViewCountUpdate( $wikipage->getId() ) );
+			DeferredUpdates::addUpdate(
+				new ViewCountUpdate(
+					$wikipage->getId(),
+					$this->config,
+					$this->connectionProvider,
+					$this->logger
+				)
+			);
 		}
 	}
 
@@ -174,22 +173,19 @@ class Hooks {
 	 *	 keys should be strings and will be used for generating the ID of the footer item
 	 *	 and value should be an HTML string.
 	 */
-	public static function onSkinAddFooterLinks(
+	public function onSkinAddFooterLinks(
 		Skin $skin,
 		string $key,
 		array &$footerItems
 	) {
 		if ( $key === 'info' ) {
-			$conf = MediaWikiServices::getInstance()->getMainConfig();
-
-			if ( !$conf->get( "DisableCounters" ) ) {
-
-				$viewcount = HitCounters::getCount( $skin->getTitle() );
+			if ( !$this->config->get( "DisableCounters" ) ) {
+				$viewcount = $this->counterStore->getCount( $skin->getTitle() );
 
 				if ( $viewcount ) {
-					wfDebugLog(
-						"HitCounters",
-						"Got viewcount=$viewcount and putting in page"
+					$this->logger->debug(
+						"Got viewcount=$viewcount and putting in page",
+						[ 'viewcount' => $viewcount ]
 					);
 					$viewcountMsg = $skin->msg( 'viewcount' )->
 								  numParams( $viewcount )->parse();
@@ -206,7 +202,7 @@ class Hooks {
 	 * @param array &$builderValues
 	 * @return void
 	 */
-	public static function onAbuseFilterBuilder( array &$builderValues ) {
+	public function onAbuseFilter_builder( array &$builderValues ): void {
 		$builderValues['vars']['page_views'] = 'page-views';
 		$builderValues['vars']['moved_from_views'] = 'movedfrom-views';
 		$builderValues['vars']['moved_to_views'] = 'movedto-views';
@@ -217,7 +213,7 @@ class Hooks {
 	 * @param array &$deprecatedVars
 	 * @return void
 	 */
-	public static function onAbuseFilterDeprecatedVariables( array &$deprecatedVars ) {
+	public function onAbuseFilter_deprecatedVariables( array &$deprecatedVars ): void {
 		$deprecatedVars['article_views'] = 'page_views';
 	}
 
@@ -228,11 +224,11 @@ class Hooks {
 	 * @param string $prefix
 	 * @return void
 	 */
-	public static function onAbuseFilterGenerateTitleVars(
+	public function onAbuseFilter_generateTitleVars(
 		VariableHolder $vars,
 		Title $title,
 		$prefix
-	) {
+	): void {
 		$vars->setLazyLoadVar( $prefix . '_VIEWS', 'page-views', [ 'title' => $title ] );
 	}
 
@@ -244,12 +240,12 @@ class Hooks {
 	 * @param null &$result
 	 * @return bool
 	 */
-	public static function onAbuseFilterComputeVariable(
+	public function onAbuseFilter_computeVariable(
 		string $method, VariableHolder $vars, array $parameters, &$result
 	): bool {
 		// Both methods are needed because they're saved in the DB and are necessary for old entries
 		if ( $method === 'article-views' || $method === 'page-views' ) {
-			$result = HitCounters::getCount( $parameters['title'] );
+			$result = $this->counterStore->getCount( $parameters['title'] );
 			return false;
 		} else {
 			return true;

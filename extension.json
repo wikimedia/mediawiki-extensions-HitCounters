@@ -24,18 +24,38 @@
 	"SpecialPages": {
 		"PopularPages": "HitCounters\\SpecialPopularPages"
 	},
+	"ServiceWiringFiles": [
+		"ServiceWiring.php"
+	],
+	"HookHandlers": {
+		"main": {
+			"class": "HitCounters\\HookHandler",
+			"services": [
+				"MainConfig",
+				"HitCounters.CounterStore",
+				"ConnectionProvider",
+				"LinkRenderer",
+				"ContentLanguage",
+				"TitleFactory",
+				"HitCounters.Logger"
+			]
+		},
+		"schema": {
+			"class": "HitCounters\\SchemaHookHandler"
+		}
+	},
 	"Hooks": {
-		"SpecialStatsAddExtra": "HitCounters\\Hooks::onSpecialStatsAddExtra",
-		"LoadExtensionSchemaUpdates": "HitCounters\\Hooks::onLoadExtensionSchemaUpdates",
-		"GetMagicVariableIDs": "HitCounters\\Hooks::onGetMagicVariableIDs",
-		"ParserGetVariableValueSwitch": "HitCounters\\Hooks::onParserGetVariableValueSwitch",
-		"ParserFirstCallInit": "HitCounters\\Hooks::onParserFirstCallInit",
-		"PageViewUpdates": "HitCounters\\Hooks::onPageViewUpdates",
-		"SkinAddFooterLinks": "HitCounters\\Hooks::onSkinAddFooterLinks",
-		"AbuseFilter-builder": "HitCounters\\Hooks::onAbuseFilterBuilder",
-		"AbuseFilter-deprecatedVariables": "HitCounters\\Hooks::onAbuseFilterDeprecatedVariables",
-		"AbuseFilter-generateTitleVars": "HitCounters\\Hooks::onAbuseFilterGenerateTitleVars",
-		"AbuseFilter-computeVariable": "HitCounters\\Hooks::onAbuseFilterComputeVariable"
+		"SpecialStatsAddExtra": "main",
+		"LoadExtensionSchemaUpdates": "schema",
+		"GetMagicVariableIDs": "main",
+		"ParserGetVariableValueSwitch": "main",
+		"ParserFirstCallInit": "main",
+		"PageViewUpdates": "main",
+		"SkinAddFooterLinks": "main",
+		"AbuseFilter-builder": "main",
+		"AbuseFilter-deprecatedVariables": "main",
+		"AbuseFilter-generateTitleVars": "main",
+		"AbuseFilter-computeVariable": "main"
 	},
 	"AutoloadNamespaces": {
 		"HitCounters\\": "includes/"
@@ -44,10 +64,22 @@
 		"hitcounter-exempt"
 	],
 	"config": {
-		"HitcounterUpdateFreq": 1,
-		"DisableCounters": false,
-		"EnableAddTextLength": false,
-		"EnableAddPageId": false
+		"HitcounterUpdateFreq": {
+			"value": 1,
+			"description": "Number of queued page views after which the hit_counter table is updated. 1 updates it on every view."
+		},
+		"DisableCounters": {
+			"value": false,
+			"description": "Disable page view counting and display."
+		},
+		"EnableAddTextLength": {
+			"value": false,
+			"description": "Show page length on Special:PopularPages."
+		},
+		"EnableAddPageId": {
+			"value": false,
+			"description": "Show page ID on Special:PopularPages."
+		}
 	},
-	"manifest_version": 1
+	"manifest_version": 2
 }

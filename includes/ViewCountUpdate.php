@@ -22,11 +22,15 @@
 
 namespace HitCounters;
 
+use MediaWiki\Config\Config;
 use MediaWiki\Deferred\DeferrableUpdate;
 use MediaWiki\Deferred\TransactionRoundAwareUpdate;
+use MediaWiki\Logger\LoggerFactory;
 use MediaWiki\MediaWikiServices;
 use MWExceptionHandler;
+use Psr\Log\LoggerInterface;
 use Wikimedia\Rdbms\DBError;
+use Wikimedia\Rdbms\IConnectionProvider;
 
 /**
  * Update for the 'page_counter' field, when $wgDisableCounters is false.
@@ -39,13 +43,28 @@ class ViewCountUpdate implements DeferrableUpdate, TransactionRoundAwareUpdate {
 	/** @var int Page ID to increment the view count */
 	protected $pageId;
 
+	private ?Config $config;
+	private ?IConnectionProvider $connectionProvider;
+	private ?LoggerInterface $logger;
+
 	/**
 	 * Constructor
 	 *
 	 * @param int $pageId Page ID to increment the view count
+	 * @param Config|null $config
+	 * @param IConnectionProvider|null $connectionProvider
+	 * @param LoggerInterface|null $logger
 	 */
-	public function __construct( $pageId ) {
+	public function __construct(
+		$pageId,
+		?Config $config = null,
+		?IConnectionProvider $connectionProvider = null,
+		?LoggerInterface $logger = null
+	) {
 		$this->pageId = intval( $pageId );
+		$this->config = $config;
+		$this->connectionProvider = $connectionProvider;
+		$this->logger = $logger;
 	}
 
 	/**
@@ -59,19 +78,25 @@ class ViewCountUpdate implements DeferrableUpdate, TransactionRoundAwareUpdate {
 	 * Run the update
 	 */
 	public function doUpdate() {
-		$services = MediaWikiServices::getInstance();
-		$updateFreq = $services->getMainConfig()->get( "HitcounterUpdateFreq" );
+		$services = null;
+		if ( $this->config === null || $this->connectionProvider === null || $this->logger === null ) {
+			$services = MediaWikiServices::getInstance();
+		}
+		$config = $this->config ?? $services->getMainConfig();
+		$connectionProvider = $this->connectionProvider ?? $services->getConnectionProvider();
+		$logger = $this->logger ?? LoggerFactory::getInstance( 'HitCounters' );
+		$updateFreq = $config->get( "HitcounterUpdateFreq" );
 
-		$dbw = $services->getDBLoadBalancer()->getConnection( DB_PRIMARY );
+		$dbw = $connectionProvider->getPrimaryDatabase();
 		$pageId = $this->pageId;
 		$fname = __METHOD__;
 
-		wfDebugLog( "HitCounter", "update freq set to: $updateFreq;" );
+		$logger->debug( 'update freq set to: {updateFreq};', [ 'updateFreq' => $updateFreq ] );
 
 		if ( $updateFreq <= 1 || $dbw->getType() === 'sqlite' ) {
-			$dbw->onTransactionCommitOrIdle( static function () use ( $dbw, $pageId, $fname ) {
+			$dbw->onTransactionCommitOrIdle( static function () use ( $dbw, $pageId, $fname, $logger ) {
 				try {
-					wfDebugLog( "HitCounter", "About to update $pageId" );
+					$logger->debug( 'About to update {pageId}', [ 'pageId' => $pageId ] );
 					$dbw->upsert( 'hit_counter',
 						// Perform this INSERT if page_id not found
 						[ 'page_id' => $pageId, 'page_counter' => 1 ],
@@ -81,13 +106,16 @@ class ViewCountUpdate implements DeferrableUpdate, TransactionRoundAwareUpdate {
 						$fname
 					);
 				} catch ( DBError $e ) {
-					wfDebugLog( "HitCounter", "Got an exception: " . $e->getMessage() );
+					$logger->error(
+						'Got an exception: {message}',
+						[ 'message' => $e->getMessage(), 'exception' => $e ]
+					);
 					MWExceptionHandler::logException( $e );
 				}
 			}, $fname );
 		} else {
 			$dbw->onTransactionCommitOrIdle(
-				function () use ( $dbw, $pageId, $fname, $updateFreq ) {
+				function () use ( $dbw, $pageId, $fname, $updateFreq, $logger ) {
 					try {
 						// Since this table is non-transactional, the contention is minimal
 						$lockName = 'hit_counter_extension';
@@ -100,7 +128,10 @@ class ViewCountUpdate implements DeferrableUpdate, TransactionRoundAwareUpdate {
 						$dbw->unlock( $lockName, $fname );
 					} catch ( DBError $e ) {
 						// Not important enough to warrant an error page in case of failure
-						error_log( "exception during insert update: " . $e->getMessage() );
+						$logger->error(
+							'exception during insert update: {message}',
+							[ 'message' => $e->getMessage(), 'exception' => $e ]
+						);
 						MWExceptionHandler::logException( $e );
 					}
 				},
@@ -110,10 +141,15 @@ class ViewCountUpdate implements DeferrableUpdate, TransactionRoundAwareUpdate {
 	}
 
 	protected function collect() {
-		$services = MediaWikiServices::getInstance();
-		$updateFreq = $services->getMainConfig()->get( "HitcounterUpdateFreq" );
+		$services = null;
+		if ( $this->config === null || $this->connectionProvider === null ) {
+			$services = MediaWikiServices::getInstance();
+		}
+		$config = $this->config ?? $services->getMainConfig();
+		$connectionProvider = $this->connectionProvider ?? $services->getConnectionProvider();
+		$updateFreq = $config->get( "HitcounterUpdateFreq" );
 
-		$dbw = $services->getDBLoadBalancer()->getConnection( DB_PRIMARY );
+		$dbw = $connectionProvider->getPrimaryDatabase();
 		$count = $dbw->selectRowCount(
 			'hit_counter_extension',
 			'*',
