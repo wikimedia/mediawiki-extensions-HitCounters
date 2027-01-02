@@ -25,4 +25,3 @@ Set to true to display the page id on [[Special:PopularPages]].
 Set to true to display the page length on [[Special:PopularPages]].
 
 * $wgHitcounterUpdateFreq = 1;
-
