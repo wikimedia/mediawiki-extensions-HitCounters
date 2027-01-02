@@ -5,8 +5,12 @@ namespace HitCounters;
 use MediaWiki\Config\Config;
 use MediaWikiUnitTestCase;
 use Psr\Log\LoggerInterface;
+use Wikimedia\Rdbms\DeleteQueryBuilder;
+use Wikimedia\Rdbms\FakeResultWrapper;
 use Wikimedia\Rdbms\IConnectionProvider;
 use Wikimedia\Rdbms\IDatabase;
+use Wikimedia\Rdbms\InsertQueryBuilder;
+use Wikimedia\Rdbms\SelectQueryBuilder;
 
 /**
  * @coversDefaultClass HitCounters\ViewCountUpdate
@@ -119,7 +123,17 @@ class ViewCountUpdateTest extends MediaWikiUnitTestCase {
 
 		$dbw = $this->createMock( IDatabase::class );
 		$dbw->method( 'getType' )->willReturn( 'mysql' );
-		$dbw->method( 'tableName' )->willReturnCallback( static fn ( $table ) => $table );
+		$dbw->method( 'newSelectQueryBuilder' )
+			->willReturnCallback( static fn () => new SelectQueryBuilder( $dbw ) );
+		$dbw->method( 'newDeleteQueryBuilder' )
+			->willReturnCallback( static fn () => new DeleteQueryBuilder( $dbw ) );
+		$dbw->method( 'newInsertQueryBuilder' )
+			->willReturnCallback( static fn () => new InsertQueryBuilder( $dbw ) );
+		$dbw->method( 'buildExcludedValue' )
+			->with( 'page_counter' )
+			->willReturn( 'VALUES(page_counter)' );
+		$dbw->expects( $this->never() )->method( 'query' );
+		$dbw->expects( $this->never() )->method( 'tableName' );
 		$dbw->expects( $this->once() )
 			->method( 'onTransactionCommitOrIdle' )
 			->willReturnCallback( static function ( $callback ) {
@@ -138,16 +152,38 @@ class ViewCountUpdateTest extends MediaWikiUnitTestCase {
 			)
 			->willReturn( 3 );
 		$dbw->expects( $this->once() )
+			->method( 'select' )
+			->with(
+				[ 'hit_counter_extension' ],
+				[ 'hc_id', 'hc_n' => 'COUNT(*)' ],
+				[],
+				'HitCounters\ViewCountUpdate::collect',
+				[ 'GROUP BY' => [ 'hc_id' ] ],
+				[]
+			)
+			->willReturn( new FakeResultWrapper( [
+				(object)[ 'hc_id' => 10, 'hc_n' => '2' ],
+				(object)[ 'hc_id' => 11, 'hc_n' => 1 ],
+			] ) );
+		$dbw->expects( $this->once() )
 			->method( 'delete' )
-			->with( 'hit_counter_extension', '*', 'HitCounters\ViewCountUpdate::collect' );
-
-		$queries = [];
-		$dbw->expects( $this->exactly( 4 ) )
-			->method( 'query' )
-			->willReturnCallback( static function ( $sql ) use ( &$queries ) {
-				$queries[] = $sql;
-				return true;
-			} );
+			->with(
+				'hit_counter_extension',
+				[ IDatabase::ALL_ROWS ],
+				'HitCounters\ViewCountUpdate::collect'
+			);
+		$dbw->expects( $this->once() )
+			->method( 'upsert' )
+			->with(
+				'hit_counter',
+				[
+					[ 'page_id' => 10, 'page_counter' => 2 ],
+					[ 'page_id' => 11, 'page_counter' => 1 ],
+				],
+				[ [ 'page_id' ] ],
+				[ 'page_counter = page_counter + VALUES(page_counter)' ],
+				'HitCounters\ViewCountUpdate::collect'
+			);
 		$dbw->expects( $this->once() )->method( 'unlock' );
 
 		$connectionProvider = $this->createMock( IConnectionProvider::class );
@@ -157,20 +193,5 @@ class ViewCountUpdateTest extends MediaWikiUnitTestCase {
 
 		$update = new ViewCountUpdate( 42, $config, $connectionProvider, $logger );
 		$update->doUpdate();
-
-		$this->assertSame(
-			[
-				'CREATE TEMPORARY TABLE acchits ENGINE=HEAP  AS ' .
-					'SELECT hc_id,COUNT(*) AS hc_n FROM hit_counter_extension GROUP BY hc_id',
-				'INSERT INTO hit_counter (page_id, page_counter) ' .
-					'SELECT a.hc_id, 0 FROM acchits a ' .
-					'LEFT JOIN hit_counter p ON p.page_id = a.hc_id ' .
-					'WHERE p.page_id IS NULL',
-				'UPDATE hit_counter,acchits SET page_counter=page_counter + hc_n ' .
-					'WHERE page_id = hc_id',
-				'DROP TABLE acchits',
-			],
-			$queries
-		);
 	}
 }

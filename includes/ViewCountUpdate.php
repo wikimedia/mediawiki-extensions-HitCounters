@@ -31,6 +31,7 @@ use MWExceptionHandler;
 use Psr\Log\LoggerInterface;
 use Wikimedia\Rdbms\DBError;
 use Wikimedia\Rdbms\IConnectionProvider;
+use Wikimedia\Rdbms\IDatabase;
 
 /**
  * Update for the 'page_counter' field, when $wgDisableCounters is false.
@@ -161,38 +162,40 @@ class ViewCountUpdate implements DeferrableUpdate, TransactionRoundAwareUpdate {
 			return;
 		}
 
-		$dbType = $dbw->getType();
-		$tabletype = $dbType == 'mysql' ? "ENGINE=HEAP " : '';
-		$hitcounterTable = $dbw->tableName( 'hit_counter_extension' );
-		$acchitsTable = $dbw->tableName( 'acchits' );
-		$pageTable = $dbw->tableName( 'hit_counter' );
+		$res = $dbw->newSelectQueryBuilder()
+			->select( [ 'hc_id', 'hc_n' => 'COUNT(*)' ] )
+			->from( 'hit_counter_extension' )
+			->groupBy( 'hc_id' )
+			->caller( __METHOD__ )
+			->fetchResultSet();
 
-		$dbw->query(
-			"CREATE TEMPORARY TABLE $acchitsTable $tabletype AS " .
-			"SELECT hc_id,COUNT(*) AS hc_n FROM $hitcounterTable " .
-			'GROUP BY hc_id',
-			__METHOD__
-		);
-		$dbw->delete( $hitcounterTable, '*', __METHOD__ );
-
-		// Ensure pages that do not yet have a hit_counter row get one before
-		// the update runs, so their queued views are not lost.
-		$dbw->query(
-			"INSERT INTO $pageTable (page_id, page_counter) " .
-			"SELECT a.hc_id, 0 FROM $acchitsTable a " .
-			"LEFT JOIN $pageTable p ON p.page_id = a.hc_id " .
-			"WHERE p.page_id IS NULL",
-			__METHOD__
-		);
-
-		if ( $dbType == 'mysql' ) {
-			$dbw->query( "UPDATE $pageTable,$acchitsTable " .
-				'SET page_counter=page_counter + hc_n ' .
-				'WHERE page_id = hc_id', __METHOD__ );
-		} else {
-			$dbw->query( "UPDATE $pageTable SET page_counter=page_counter + hc_n " .
-				"FROM $acchitsTable WHERE page_id = hc_id", __METHOD__ );
+		$rows = [];
+		foreach ( $res as $row ) {
+			$rows[] = [
+				'page_id' => (int)$row->hc_id,
+				'page_counter' => (int)$row->hc_n,
+			];
 		}
-		$dbw->query( "DROP TABLE $acchitsTable", __METHOD__ );
+		if ( !$rows ) {
+			return;
+		}
+
+		$dbw->newDeleteQueryBuilder()
+			->deleteFrom( 'hit_counter_extension' )
+			->where( IDatabase::ALL_ROWS )
+			->caller( __METHOD__ )
+			->execute();
+
+		$dbw->newInsertQueryBuilder()
+			->insertInto( 'hit_counter' )
+			->rows( $rows )
+			->onDuplicateKeyUpdate()
+			->uniqueIndexFields( [ 'page_id' ] )
+			->set( [
+				'page_counter = page_counter + ' .
+					$dbw->buildExcludedValue( 'page_counter' )
+			] )
+			->caller( __METHOD__ )
+			->execute();
 	}
 }
