@@ -2,14 +2,18 @@
 
 namespace HitCounters;
 
+use MediaWiki\Deferred\DeferredUpdates;
 use MediaWiki\HookContainer\HookRunner;
 use MediaWiki\Installer\DatabaseUpdater;
 use MediaWiki\MediaWikiServices;
 use MediaWiki\Message\Message;
 use MediaWiki\Title\Title;
+use MediaWiki\User\User;
 use MediaWikiIntegrationTestCase;
 use Skin;
+use Wikimedia\Rdbms\IConnectionProvider;
 use Wikimedia\Rdbms\IDatabase;
+use WikiPage;
 
 /**
  * Exercises the hook registrations from extension.json through HookContainer.
@@ -69,6 +73,41 @@ class HookRegistrationTest extends MediaWikiIntegrationTestCase {
 		$this->getHookRunner()->onSkinAddFooterLinks( $skinMock, 'info', $footerItems );
 
 		$this->assertSame( [ 'viewcount' => '5 views' ], $footerItems );
+	}
+
+	public function testPageViewUpdatesCountsPageViewThroughHookContainer() {
+		$this->overrideConfigValue( 'DisableCounters', false );
+		$this->overrideConfigValue( 'HitcounterUpdateFreq', 1 );
+
+		$dbw = $this->createMock( IDatabase::class );
+		$dbw->expects( $this->once() )
+			->method( 'onTransactionCommitOrIdle' )
+			->willReturnCallback( static function ( $callback ) {
+				$callback();
+			} );
+		$dbw->expects( $this->once() )
+			->method( 'upsert' )
+			->with(
+				'hit_counter',
+				[ 'page_id' => 42, 'page_counter' => 1 ],
+				[ [ 'page_id' ] ],
+				[ 'page_counter = page_counter + 1' ],
+				'HitCounters\ViewCountUpdate::doUpdate'
+			);
+		$connectionProvider = $this->createMock( IConnectionProvider::class );
+		$connectionProvider->expects( $this->once() )
+			->method( 'getPrimaryDatabase' )
+			->willReturn( $dbw );
+		$this->setService( 'ConnectionProvider', $connectionProvider );
+
+		$wikipage = $this->createMock( WikiPage::class );
+		$wikipage->method( 'exists' )->willReturn( true );
+		$wikipage->method( 'getId' )->willReturn( 42 );
+		$user = $this->createMock( User::class );
+		$user->method( 'isAllowed' )->willReturn( false );
+
+		$this->getHookRunner()->onPageViewUpdates( $wikipage, $user );
+		DeferredUpdates::doUpdates();
 	}
 
 	public function testLoadExtensionSchemaUpdatesRegistration() {
