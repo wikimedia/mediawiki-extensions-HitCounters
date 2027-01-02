@@ -180,12 +180,6 @@ class ViewCountUpdate implements DeferrableUpdate, TransactionRoundAwareUpdate {
 			return;
 		}
 
-		$dbw->newDeleteQueryBuilder()
-			->deleteFrom( 'hit_counter_extension' )
-			->where( IDatabase::ALL_ROWS )
-			->caller( __METHOD__ )
-			->execute();
-
 		$dbw->newInsertQueryBuilder()
 			->insertInto( 'hit_counter' )
 			->rows( $rows )
@@ -195,6 +189,12 @@ class ViewCountUpdate implements DeferrableUpdate, TransactionRoundAwareUpdate {
 				'page_counter = page_counter + ' .
 					$dbw->buildExcludedValue( 'page_counter' )
 			] )
+			->caller( __METHOD__ )
+			->execute();
+
+		$dbw->newDeleteQueryBuilder()
+			->deleteFrom( 'hit_counter_extension' )
+			->where( IDatabase::ALL_ROWS )
 			->caller( __METHOD__ )
 			->execute();
 	}

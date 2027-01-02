@@ -5,6 +5,7 @@ namespace HitCounters;
 use MediaWiki\Config\Config;
 use MediaWikiUnitTestCase;
 use Psr\Log\LoggerInterface;
+use Wikimedia\Rdbms\DBError;
 use Wikimedia\Rdbms\DeleteQueryBuilder;
 use Wikimedia\Rdbms\FakeResultWrapper;
 use Wikimedia\Rdbms\IConnectionProvider;
@@ -193,5 +194,60 @@ class ViewCountUpdateTest extends MediaWikiUnitTestCase {
 
 		$update = new ViewCountUpdate( 42, $config, $connectionProvider, $logger );
 		$update->doUpdate();
+	}
+
+	/**
+	 * @covers ::__construct
+	 * @covers ::collect
+	 */
+	public function testCollectDoesNotDeleteQueueWhenUpsertFails() {
+		$config = $this->createMock( Config::class );
+		$config->method( 'get' )->with( 'HitcounterUpdateFreq' )->willReturn( 3 );
+
+		$dbw = $this->createMock( IDatabase::class );
+		$dbw->method( 'newSelectQueryBuilder' )
+			->willReturnCallback( static fn () => new SelectQueryBuilder( $dbw ) );
+		$dbw->method( 'newInsertQueryBuilder' )
+			->willReturnCallback( static fn () => new InsertQueryBuilder( $dbw ) );
+		$dbw->method( 'buildExcludedValue' )
+			->with( 'page_counter' )
+			->willReturn( 'VALUES(page_counter)' );
+		$dbw->expects( $this->once() )
+			->method( 'selectRowCount' )
+			->with(
+				'hit_counter_extension',
+				'*',
+				[],
+				'HitCounters\ViewCountUpdate::collect',
+				[ 'LIMIT' => 3 ]
+			)
+			->willReturn( 3 );
+		$dbw->expects( $this->once() )
+			->method( 'select' )
+			->willReturn( new FakeResultWrapper( [
+				(object)[ 'hc_id' => 10, 'hc_n' => 2 ],
+			] ) );
+		$dbw->expects( $this->once() )
+			->method( 'upsert' )
+			->willThrowException( new DBError( $dbw, 'upsert failed' ) );
+		$dbw->expects( $this->never() )->method( 'newDeleteQueryBuilder' );
+		$dbw->expects( $this->never() )->method( 'delete' );
+
+		$connectionProvider = $this->createMock( IConnectionProvider::class );
+		$connectionProvider->method( 'getPrimaryDatabase' )->willReturn( $dbw );
+		$logger = $this->createMock( LoggerInterface::class );
+
+		$update = new class( 42, $config, $connectionProvider, $logger ) extends ViewCountUpdate {
+			public function runCollect(): void {
+				$this->collect();
+			}
+		};
+
+		try {
+			$update->runCollect();
+			$this->fail( 'Expected the upsert DBError to propagate' );
+		} catch ( DBError $e ) {
+			$this->assertSame( 'upsert failed', $e->getMessage() );
+		}
 	}
 }
