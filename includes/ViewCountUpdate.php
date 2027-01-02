@@ -175,6 +175,16 @@ class ViewCountUpdate implements DeferrableUpdate, TransactionRoundAwareUpdate {
 		);
 		$dbw->delete( $hitcounterTable, '*', __METHOD__ );
 
+		// Ensure pages that do not yet have a hit_counter row get one before
+		// the update runs, so their queued views are not lost.
+		$dbw->query(
+			"INSERT INTO $pageTable (page_id, page_counter) " .
+			"SELECT a.hc_id, 0 FROM $acchitsTable a " .
+			"LEFT JOIN $pageTable p ON p.page_id = a.hc_id " .
+			"WHERE p.page_id IS NULL",
+			__METHOD__
+		);
+
 		if ( $dbType == 'mysql' ) {
 			$dbw->query( "UPDATE $pageTable,$acchitsTable " .
 				'SET page_counter=page_counter + hc_n ' .

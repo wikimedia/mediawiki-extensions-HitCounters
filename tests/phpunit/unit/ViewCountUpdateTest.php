@@ -142,7 +142,7 @@ class ViewCountUpdateTest extends MediaWikiUnitTestCase {
 			->with( 'hit_counter_extension', '*', 'HitCounters\ViewCountUpdate::collect' );
 
 		$queries = [];
-		$dbw->expects( $this->exactly( 3 ) )
+		$dbw->expects( $this->exactly( 4 ) )
 			->method( 'query' )
 			->willReturnCallback( static function ( $sql ) use ( &$queries ) {
 				$queries[] = $sql;
@@ -162,6 +162,10 @@ class ViewCountUpdateTest extends MediaWikiUnitTestCase {
 			[
 				'CREATE TEMPORARY TABLE acchits ENGINE=HEAP  AS ' .
 					'SELECT hc_id,COUNT(*) AS hc_n FROM hit_counter_extension GROUP BY hc_id',
+				'INSERT INTO hit_counter (page_id, page_counter) ' .
+					'SELECT a.hc_id, 0 FROM acchits a ' .
+					'LEFT JOIN hit_counter p ON p.page_id = a.hc_id ' .
+					'WHERE p.page_id IS NULL',
 				'UPDATE hit_counter,acchits SET page_counter=page_counter + hc_n ' .
 					'WHERE page_id = hc_id',
 				'DROP TABLE acchits',
